@@ -16,6 +16,8 @@ namespace ZenlessRunner
         [SerializeField] private Transform cameraLookProxy;
         [SerializeField] private ParryDodgeSystem parrySystem;
         [SerializeField] private RunnerCameraController cameraController;
+        [SerializeField] private RunnerVfxController vfxController;
+        [SerializeField] private RunnerAudioController audioController;
 
         [Header("Lane & Vertical Tuning")]
         [SerializeField] private float laneWidth = 3.0f;
@@ -65,13 +67,17 @@ namespace ZenlessRunner
             Transform followProxy,
             Transform lookProxy,
             ParryDodgeSystem parry,
-            RunnerCameraController cam)
+            RunnerCameraController cam,
+            RunnerVfxController vfx,
+            RunnerAudioController audio)
         {
             visualRoot = visual;
             cameraFollowProxy = followProxy;
             cameraLookProxy = lookProxy;
             parrySystem = parry;
             cameraController = cam;
+            vfxController = vfx;
+            audioController = audio;
         }
 
         private void Update()
@@ -128,7 +134,12 @@ namespace ZenlessRunner
         /// </summary>
         public void TriggerLaneChange(int delta)
         {
+            int prev = CurrentLane;
             CurrentLane = Mathf.Clamp(CurrentLane + delta, -1, 1);
+            if (CurrentLane != prev)
+            {
+                audioController?.PlayLaneWhoosh();
+            }
         }
 
         /// <summary>
@@ -174,6 +185,8 @@ namespace ZenlessRunner
             slideTimer = slideDuration;
             bodyCollider.center = slidingColliderCenter;
             bodyCollider.size = slidingColliderSize;
+            audioController?.PlaySlide();
+            vfxController?.PlayLandingPuff(transform.position);
         }
 
         private void EndSlide()
@@ -208,6 +221,8 @@ namespace ZenlessRunner
                 verticalVelocity = jumpVelocity;
                 jumpBufferTimer = 0f;
                 squashY = 1.24f;
+                audioController?.PlayJump();
+                vfxController?.PlayLandingPuff(transform.position);
             }
 
             // Slide timer
@@ -231,6 +246,7 @@ namespace ZenlessRunner
                     verticalVelocity = 0f;
                     IsGrounded = true;
                     squashY = fastFalling ? 0.65f : 0.78f;
+                    vfxController?.PlayLandingPuff(transform.position);
 
                     if (fastFalling)
                     {
@@ -308,8 +324,11 @@ namespace ZenlessRunner
 
             if (obs.kind == ObstacleKind.Collectible)
             {
+                Vector3 burstPos = obs.transform.position;
                 obs.ConsumeCollectible();
                 GameLoopManager.Instance.AddScore(100, true);
+                vfxController?.PlayPickupBurst(burstPos);
+                audioController?.PlayPickup();
                 return;
             }
 
@@ -321,6 +340,8 @@ namespace ZenlessRunner
             obs.Shatter(new Vector3(Random.Range(-3f, 3f), 5f, 10f));
             GrantInvulnerability(1.1f);
             cameraController?.TriggerDamageFeedback();
+            vfxController?.PlayDamageBurst(transform.position);
+            audioController?.PlayDamage();
             GameLoopManager.Instance.ApplyDamage(1);
         }
     }

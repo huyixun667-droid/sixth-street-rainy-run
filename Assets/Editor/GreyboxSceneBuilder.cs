@@ -132,14 +132,22 @@ namespace ZenlessRunner.Editor
 
             vcamGo.AddComponent<CinemachineImpulseListener>();
 
-            // Player + VisualRoot (Bangboo-style geometric placeholder) + Camera Proxies
+            // Player + VisualRoot (Tripo normalized model if available, else Bangboo placeholder) + Camera Proxies
+            TripoAssetCatalog catalog = TripoModelSyncTool.LoadOrCreateCatalog();
             var playerGo = new GameObject("Player");
             playerGo.transform.position = Vector3.zero;
             var playerController = playerGo.AddComponent<PlayerRunnerController>();
 
             var visualRoot = new GameObject("VisualRoot");
             visualRoot.transform.SetParent(playerGo.transform, false);
-            BuildBangbooPlaceholder(visualRoot.transform, matPlayerBody, matPlayerVisor, matPlayerTrim);
+            if (catalog.playerModel != null)
+            {
+                TripoAssetCatalog.TryInstantiateNormalized(catalog.playerModel, visualRoot.transform, new Vector3(0.95f, 1.7f, 1.25f));
+            }
+            else
+            {
+                BuildBangbooPlaceholder(visualRoot.transform, matPlayerBody, matPlayerVisor, matPlayerTrim);
+            }
 
             var followProxy = new GameObject("CameraFollowProxy");
             followProxy.transform.SetParent(null, false);
@@ -158,12 +166,15 @@ namespace ZenlessRunner.Editor
             var trackGen = systemsGo.AddComponent<TrackGenerator>();
             var parrySys = systemsGo.AddComponent<ParryDodgeSystem>();
             var camCtrl = systemsGo.AddComponent<RunnerCameraController>();
+            var vfxCtrl = systemsGo.AddComponent<RunnerVfxController>();
+            var audioCtrl = systemsGo.AddComponent<RunnerAudioController>();
             var impulseSource = systemsGo.AddComponent<CinemachineImpulseSource>();
             impulseSource.ImpulseDefinition.ImpulseShape = CinemachineImpulseDefinition.ImpulseShapes.Bump;
             impulseSource.ImpulseDefinition.ImpulseDuration = 0.22f;
 
             trackGen.ConfigureReferences(
                 playerGo.transform,
+                catalog,
                 matRoadDeck,
                 matLaneCyan,
                 matEdgeYellow,
@@ -176,11 +187,12 @@ namespace ZenlessRunner.Editor
                 matCollectible);
 
             camCtrl.ConfigureReferences(vcam, impulseSource, volume);
-            parrySys.ConfigureReferences(playerController, trackGen, camCtrl);
-            playerController.ConfigureReferences(visualRoot.transform, followProxy.transform, lookProxy.transform, parrySys, camCtrl);
+            vfxCtrl.ConfigureReferences(playerGo.transform, camGo.transform);
+            parrySys.ConfigureReferences(playerController, trackGen, camCtrl, vfxCtrl, audioCtrl);
+            playerController.ConfigureReferences(visualRoot.transform, followProxy.transform, lookProxy.transform, parrySys, camCtrl, vfxCtrl, audioCtrl);
 
             // Stylized uGUI HUD & Overlays
-            BuildHUDAndEventSystem(systemsGo, parrySys, whiteSprite);
+            BuildHUDAndEventSystem(systemsGo, parrySys, audioCtrl, whiteSprite);
 
             EditorSceneManager.SaveScene(scene, ScenePath);
             RegisterSceneInBuildSettings(ScenePath);
@@ -380,7 +392,7 @@ namespace ZenlessRunner.Editor
             }
         }
 
-        private static void BuildHUDAndEventSystem(GameObject systemsGo, ParryDodgeSystem parrySys, Sprite whiteSprite)
+        private static void BuildHUDAndEventSystem(GameObject systemsGo, ParryDodgeSystem parrySys, RunnerAudioController audioCtrl, Sprite whiteSprite)
         {
             var eventSysGo = new GameObject("EventSystem");
             eventSysGo.AddComponent<EventSystem>();
@@ -402,6 +414,11 @@ namespace ZenlessRunner.Editor
             Color zzzYellow = new Color(0.85f, 1f, 0f, 1f);
             Color zzzCyan = new Color(0f, 0.94f, 1f, 1f);
             Color darkPlate = new Color(0.06f, 0.07f, 0.11f, 0.85f);
+
+            // Fullscreen non-blocking hit/parry flash overlay
+            var flashGo = CreatePanel("FlashOverlay", canvasGo.transform, Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f), Vector2.zero, Vector2.zero, new Color(1f, 1f, 0f, 0f));
+            var flashOverlay = flashGo.GetComponent<Image>();
+            flashOverlay.raycastTarget = false;
 
             // Top-left plate: Score, Distance, Speed, Health Bars
             var topLeft = CreatePanel("TopLeftPlate", canvasGo.transform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(36f, -32f), new Vector2(460f, 175f), darkPlate);
@@ -462,9 +479,15 @@ namespace ZenlessRunner.Editor
             Button restartBtn = CreateButton("RestartButton", lostCard.transform, uiFont, "RETRY  [R / SPACE]", new Vector2(0f, 48f), new Vector2(360f, 72f), zzzYellow, new Color(0.05f, 0.06f, 0.1f));
             lostPanel.SetActive(false);
 
+            // Bottom-right Audio Mute Toggle Button
+            var muteGo = CreatePanel("MuteButton", canvasGo.transform, new Vector2(1f, 0f), new Vector2(1f, 0f), new Vector2(1f, 0f), new Vector2(-36f, 22f), new Vector2(180f, 40f), darkPlate);
+            var muteBtn = muteGo.AddComponent<Button>();
+            var muteLabel = CreateText("MuteLabel", muteGo.transform, uiFont, "[M] AUDIO: ON", 18, FontStyle.Bold, zzzCyan, TextAnchor.MiddleCenter, Vector2.zero, new Vector2(170f, 36f), new Vector2(0.5f, 0.5f));
+
             var hud = systemsGo.AddComponent<RunnerHUDController>();
             hud.ConfigureReferences(
                 parrySys,
+                audioCtrl,
                 scoreText,
                 distText,
                 speedText,
@@ -473,11 +496,14 @@ namespace ZenlessRunner.Editor
                 hpBars,
                 parryAlert,
                 perfectSlam,
+                flashOverlay,
                 readyPanel,
                 startBtn,
                 lostPanel,
                 lostSummary,
-                restartBtn);
+                restartBtn,
+                muteBtn,
+                muteLabel);
         }
 
         private static GameObject CreatePanel(

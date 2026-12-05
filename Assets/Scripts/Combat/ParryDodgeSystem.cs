@@ -12,6 +12,8 @@ namespace ZenlessRunner
         [SerializeField] private PlayerRunnerController player;
         [SerializeField] private TrackGenerator trackGenerator;
         [SerializeField] private RunnerCameraController cameraController;
+        [SerializeField] private RunnerVfxController vfxController;
+        [SerializeField] private RunnerAudioController audioController;
 
         [Header("Parry & Bullet-Time Tuning")]
         [SerializeField] private float parryDetectRange = 12f;
@@ -34,11 +36,15 @@ namespace ZenlessRunner
         public void ConfigureReferences(
             PlayerRunnerController runner,
             TrackGenerator track,
-            RunnerCameraController cam)
+            RunnerCameraController cam,
+            RunnerVfxController vfx,
+            RunnerAudioController audio)
         {
             player = runner;
             trackGenerator = track;
             cameraController = cam;
+            vfxController = vfx;
+            audioController = audio;
         }
 
         private void Update()
@@ -147,6 +153,7 @@ namespace ZenlessRunner
             if (CurrentParryTarget != null && !CurrentParryTarget.IsConsumed)
             {
                 var target = CurrentParryTarget;
+                Vector3 hitPos = target.transform.position;
                 target.Shatter(new Vector3(UnityEngine.Random.Range(-4f, 4f), 11f, 26f));
                 CurrentParryTarget = null;
                 lastHighlighted = null;
@@ -162,6 +169,9 @@ namespace ZenlessRunner
                 int deltaScore = GameLoopManager.Instance.Score - prevScore;
 
                 cameraController?.TriggerParryFeedback();
+                vfxController?.PlayParryBurst(hitPos);
+                vfxController?.PulseSpeedLines();
+                audioController?.PlayParry();
                 OnPerfectParry?.Invoke(deltaScore);
                 return true;
             }
@@ -171,6 +181,8 @@ namespace ZenlessRunner
                 dodgeCooldownRemaining = dodgeCooldown;
                 player.GrantInvulnerability(0.28f);
                 cameraController?.TriggerDashFeedback();
+                vfxController?.PulseSpeedLines();
+                audioController?.PlayLaneWhoosh();
                 OnPhaseDodge?.Invoke();
             }
 

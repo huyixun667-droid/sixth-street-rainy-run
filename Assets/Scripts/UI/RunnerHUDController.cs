@@ -4,12 +4,14 @@ using UnityEngine.UI;
 namespace ZenlessRunner
 {
     /// <summary>
-    /// Stylized uGUI HUD controller displaying score, distance, combo, health, parry alert, and run screens.
+    /// Stylized uGUI HUD controller with smooth score/bar tweens, unscaled hit-flash overlay,
+    /// parry warning alert, audio mute toggle, and run state overlays.
     /// </summary>
     public class RunnerHUDController : MonoBehaviour
     {
         [Header("Runtime Sources")]
         [SerializeField] private ParryDodgeSystem parrySystem;
+        [SerializeField] private RunnerAudioController audioController;
 
         [Header("HUD Elements")]
         [SerializeField] private Text scoreText;
@@ -20,19 +22,32 @@ namespace ZenlessRunner
         [SerializeField] private Image[] healthBars;
         [SerializeField] private GameObject parryAlertBanner;
         [SerializeField] private Text perfectSlamText;
+        [SerializeField] private Image flashOverlay;
 
-        [Header("Overlay Screens")]
+        [Header("Overlay & Utility Controls")]
         [SerializeField] private GameObject readyPanel;
         [SerializeField] private Button startButton;
         [SerializeField] private GameObject lostPanel;
         [SerializeField] private Text lostSummaryText;
         [SerializeField] private Button restartButton;
+        [SerializeField] private Button muteButton;
+        [SerializeField] private Text muteButtonLabel;
+
+        public float DisplayedScore => displayedScore;
+        public float DisplayedEnergyFill => parryEnergyFill != null ? parryEnergyFill.fillAmount : 0f;
 
         private float slamTimer;
         private float comboPunchScale = 1f;
+        private float displayedScore;
+        private float flashTimer;
+        private float flashDuration = 0.2f;
+        private float flashStartAlpha;
+        private Color flashColor = Color.yellow;
+        private int lastHealth = -1;
 
         public void ConfigureReferences(
             ParryDodgeSystem parry,
+            RunnerAudioController audio,
             Text score,
             Text distance,
             Text speed,
@@ -41,13 +56,17 @@ namespace ZenlessRunner
             Image[] hpBars,
             GameObject parryAlert,
             Text perfectSlam,
+            Image fullFlashOverlay,
             GameObject readyRoot,
             Button startBtn,
             GameObject lostRoot,
             Text lostSummary,
-            Button restartBtn)
+            Button restartBtn,
+            Button muteBtn,
+            Text muteLabel)
         {
             parrySystem = parry;
+            audioController = audio;
             scoreText = score;
             distanceText = distance;
             speedText = speed;
@@ -56,30 +75,57 @@ namespace ZenlessRunner
             healthBars = hpBars;
             parryAlertBanner = parryAlert;
             perfectSlamText = perfectSlam;
+            flashOverlay = fullFlashOverlay;
             readyPanel = readyRoot;
             startButton = startBtn;
             lostPanel = lostRoot;
             lostSummaryText = lostSummary;
             restartButton = restartBtn;
+            muteButton = muteBtn;
+            muteButtonLabel = muteLabel;
         }
 
         private void Start()
         {
             if (startButton != null)
             {
-                startButton.onClick.AddListener(() => GameLoopManager.Instance?.StartRun());
+                startButton.onClick.AddListener(() =>
+                {
+                    audioController?.PlayUiClick();
+                    GameLoopManager.Instance?.StartRun();
+                });
             }
 
             if (restartButton != null)
             {
-                restartButton.onClick.AddListener(() => GameLoopManager.Instance?.RestartRun());
+                restartButton.onClick.AddListener(() =>
+                {
+                    audioController?.PlayUiClick();
+                    GameLoopManager.Instance?.RestartRun();
+                });
+            }
+
+            if (muteButton != null)
+            {
+                muteButton.onClick.AddListener(() =>
+                {
+                    audioController?.PlayUiClick();
+                    audioController?.ToggleMute();
+                });
+            }
+
+            if (audioController != null)
+            {
+                audioController.MuteChanged += RefreshMuteLabel;
+                RefreshMuteLabel(audioController.IsMuted);
             }
 
             if (GameLoopManager.Instance != null)
             {
+                lastHealth = GameLoopManager.Instance.Health;
                 GameLoopManager.Instance.StateChanged += HandleStateChanged;
                 GameLoopManager.Instance.StatsChanged += RefreshStats;
-                GameLoopManager.Instance.HealthChanged += _ => RefreshStats();
+                GameLoopManager.Instance.HealthChanged += HandleHealthChanged;
                 HandleStateChanged(GameLoopManager.Instance.State);
                 RefreshStats();
             }
@@ -93,6 +139,12 @@ namespace ZenlessRunner
             {
                 perfectSlamText.gameObject.SetActive(false);
             }
+
+            if (flashOverlay != null)
+            {
+                flashOverlay.raycastTarget = false;
+                flashOverlay.color = new Color(1f, 1f, 0f, 0f);
+            }
         }
 
         private void OnDestroy()
@@ -101,22 +153,55 @@ namespace ZenlessRunner
             {
                 GameLoopManager.Instance.StateChanged -= HandleStateChanged;
                 GameLoopManager.Instance.StatsChanged -= RefreshStats;
+                GameLoopManager.Instance.HealthChanged -= HandleHealthChanged;
             }
 
             if (parrySystem != null)
             {
                 parrySystem.OnPerfectParry -= HandlePerfectParry;
             }
+
+            if (audioController != null)
+            {
+                audioController.MuteChanged -= RefreshMuteLabel;
+            }
         }
 
         private void Update()
         {
             float dt = Time.unscaledDeltaTime;
+            var g = GameLoopManager.Instance;
+
+            if (g != null)
+            {
+                if (g.State == RunState.Ready)
+                {
+                    displayedScore = 0f;
+                }
+                else
+                {
+                    displayedScore = Mathf.Lerp(displayedScore, g.Score, 1f - Mathf.Exp(-16f * dt));
+                    if (Mathf.Abs(g.Score - displayedScore) < 1f)
+                    {
+                        displayedScore = g.Score;
+                    }
+                }
+
+                if (scoreText != null)
+                {
+                    scoreText.text = $"SCORE  {Mathf.RoundToInt(displayedScore):N0}";
+                }
+
+                if (parryEnergyFill != null)
+                {
+                    parryEnergyFill.fillAmount = Mathf.Lerp(parryEnergyFill.fillAmount, g.ParryEnergy, 1f - Mathf.Exp(-14f * dt));
+                }
+            }
 
             if (parryAlertBanner != null)
             {
-                bool showAlert = GameLoopManager.Instance != null
-                    && GameLoopManager.Instance.State == RunState.Running
+                bool showAlert = g != null
+                    && g.State == RunState.Running
                     && parrySystem != null
                     && parrySystem.IsTargetInParryWindow;
                 if (parryAlertBanner.activeSelf != showAlert)
@@ -140,6 +225,15 @@ namespace ZenlessRunner
                 {
                     perfectSlamText.gameObject.SetActive(false);
                 }
+            }
+
+            if (flashTimer > 0f && flashOverlay != null)
+            {
+                flashTimer = Mathf.Max(0f, flashTimer - dt);
+                float t = 1f - (flashTimer / Mathf.Max(0.01f, flashDuration));
+                float outCubic = 1f - Mathf.Pow(1f - t, 3f);
+                float alpha = Mathf.Lerp(flashStartAlpha, 0f, outCubic);
+                flashOverlay.color = new Color(flashColor.r, flashColor.g, flashColor.b, alpha);
             }
         }
 
@@ -165,14 +259,45 @@ namespace ZenlessRunner
 
         private void HandlePerfectParry(int gainedPoints)
         {
-            comboPunchScale = 1.45f;
+            comboPunchScale = 1.48f;
             if (perfectSlamText != null)
             {
                 perfectSlamText.text = $"PERFECT PARRY!  +{gainedPoints}";
                 perfectSlamText.gameObject.SetActive(true);
                 slamTimer = 0.85f;
             }
+            TriggerScreenFlash(new Color(0.85f, 1f, 0f), 0.34f, 0.18f);
             RefreshStats();
+        }
+
+        private void HandleHealthChanged(int newHealth)
+        {
+            if (lastHealth >= 0 && newHealth < lastHealth)
+            {
+                TriggerScreenFlash(new Color(1f, 0.12f, 0.38f), 0.42f, 0.24f);
+            }
+            lastHealth = newHealth;
+            RefreshStats();
+        }
+
+        private void TriggerScreenFlash(Color color, float startAlpha, float duration)
+        {
+            flashColor = color;
+            flashStartAlpha = startAlpha;
+            flashDuration = duration;
+            flashTimer = duration;
+            if (flashOverlay != null)
+            {
+                flashOverlay.color = new Color(color.r, color.g, color.b, startAlpha);
+            }
+        }
+
+        private void RefreshMuteLabel(bool muted)
+        {
+            if (muteButtonLabel != null)
+            {
+                muteButtonLabel.text = muted ? "[M] AUDIO: OFF" : "[M] AUDIO: ON";
+            }
         }
 
         private void RefreshStats()
@@ -181,11 +306,6 @@ namespace ZenlessRunner
             if (g == null)
             {
                 return;
-            }
-
-            if (scoreText != null)
-            {
-                scoreText.text = $"SCORE  {g.Score:N0}";
             }
 
             if (distanceText != null)
@@ -201,11 +321,6 @@ namespace ZenlessRunner
             if (comboText != null)
             {
                 comboText.text = $"COMBO  x{g.Combo}";
-            }
-
-            if (parryEnergyFill != null)
-            {
-                parryEnergyFill.fillAmount = g.ParryEnergy;
             }
 
             if (healthBars != null)

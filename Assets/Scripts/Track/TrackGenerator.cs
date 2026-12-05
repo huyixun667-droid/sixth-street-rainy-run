@@ -10,6 +10,7 @@ namespace ZenlessRunner
     {
         [Header("References")]
         [SerializeField] private Transform playerTransform;
+        [SerializeField] private TripoAssetCatalog assetCatalog;
 
         [Header("Materials (Assigned by Builder)")]
         [SerializeField] private Material roadDeckMaterial;
@@ -50,6 +51,7 @@ namespace ZenlessRunner
         /// </summary>
         public void ConfigureReferences(
             Transform player,
+            TripoAssetCatalog catalog,
             Material roadDeck,
             Material laneNeonCyan,
             Material edgeNeonYellow,
@@ -62,6 +64,7 @@ namespace ZenlessRunner
             Material collectible)
         {
             playerTransform = player;
+            assetCatalog = catalog;
             roadDeckMaterial = roadDeck;
             laneNeonCyanMaterial = laneNeonCyan;
             edgeNeonYellowMaterial = edgeNeonYellow;
@@ -169,26 +172,59 @@ namespace ZenlessRunner
                     float width = 4.2f;
                     float depth = 10.6f;
 
-                    CreateBoxPrimitive(
-                        $"Building_{(side < 0 ? "L" : "R")}_{block}",
-                        parent,
-                        new Vector3(xCenter, height * 0.5f - 0.5f, zCenter),
-                        new Vector3(width, height, depth),
-                        buildingDarkMaterial,
-                        false);
+                    GameObject buildingPrefab = null;
+                    if (assetCatalog != null)
+                    {
+                        buildingPrefab = ((seed + block + (side > 0 ? 1 : 0)) % 2 == 0)
+                            ? assetCatalog.buildingVideoStore
+                            : assetCatalog.buildingContainerShop;
+                        if (buildingPrefab == null)
+                        {
+                            buildingPrefab = assetCatalog.buildingVideoStore != null
+                                ? assetCatalog.buildingVideoStore
+                                : assetCatalog.buildingContainerShop;
+                        }
+                    }
 
-                    // Horizontal neon storefront/sign strip facing the track
-                    Material stripMat = ((seed + block + (side > 0 ? 1 : 0)) % 2 == 0)
-                        ? buildingNeonPinkMaterial
-                        : laneNeonCyanMaterial;
+                    if (buildingPrefab != null)
+                    {
+                        var anchor = new GameObject($"BuildingAnchor_{(side < 0 ? "L" : "R")}_{block}");
+                        anchor.transform.SetParent(parent, false);
+                        anchor.transform.localPosition = new Vector3(xCenter, -0.5f, zCenter);
+                        float yaw = side < 0 ? 90f : -90f;
+                        TripoAssetCatalog.TryInstantiateNormalized(buildingPrefab, anchor.transform, new Vector3(width, height, depth), yaw);
+                    }
+                    else
+                    {
+                        CreateBoxPrimitive(
+                            $"Building_{(side < 0 ? "L" : "R")}_{block}",
+                            parent,
+                            new Vector3(xCenter, height * 0.5f - 0.5f, zCenter),
+                            new Vector3(width, height, depth),
+                            buildingDarkMaterial,
+                            false);
 
-                    CreateBoxPrimitive(
-                        $"BuildingNeon_{(side < 0 ? "L" : "R")}_{block}",
-                        parent,
-                        new Vector3(xCenter - side * (width * 0.5f + 0.05f), 3.1f + (block % 2) * 1.4f, zCenter),
-                        new Vector3(0.12f, 0.45f, 7.6f),
-                        stripMat,
-                        false);
+                        // Horizontal neon storefront/sign strip facing the track
+                        Material stripMat = ((seed + block + (side > 0 ? 1 : 0)) % 2 == 0)
+                            ? buildingNeonPinkMaterial
+                            : laneNeonCyanMaterial;
+
+                        CreateBoxPrimitive(
+                            $"BuildingNeon_{(side < 0 ? "L" : "R")}_{block}",
+                            parent,
+                            new Vector3(xCenter - side * (width * 0.5f + 0.05f), 3.1f + (block % 2) * 1.4f, zCenter),
+                            new Vector3(0.12f, 0.45f, 7.6f),
+                            stripMat,
+                            false);
+                    }
+                }
+
+                if (assetCatalog != null && assetCatalog.propStreetLamp != null)
+                {
+                    var lampAnchor = new GameObject($"StreetLamp_{(side < 0 ? "L" : "R")}");
+                    lampAnchor.transform.SetParent(parent, false);
+                    lampAnchor.transform.localPosition = new Vector3(side * 5.85f, 0f, 12f);
+                    TripoAssetCatalog.TryInstantiateNormalized(assetCatalog.propStreetLamp, lampAnchor.transform, new Vector3(1.1f, 4.5f, 1.1f), side < 0 ? 90f : -90f);
                 }
             }
         }
@@ -349,36 +385,66 @@ namespace ZenlessRunner
                 case ObstacleKind.LowBarrier:
                     col.center = new Vector3(0f, 0.45f, 0f);
                     col.size = new Vector3(2.2f, 0.9f, 0.75f);
-                    CreateBoxPrimitive("BarrierBody", obs.visualRoot, new Vector3(0f, 0.45f, 0f), new Vector3(2.25f, 0.9f, 0.7f), obstacleLowMaterial, false);
-                    CreateBoxPrimitive("BarrierStripe", obs.visualRoot, new Vector3(0f, 0.78f, -0.36f), new Vector3(2.26f, 0.16f, 0.05f), edgeNeonYellowMaterial, false);
+                    if (assetCatalog != null && assetCatalog.obstacleLowBarrier != null)
+                    {
+                        TripoAssetCatalog.TryInstantiateNormalized(assetCatalog.obstacleLowBarrier, obs.visualRoot, new Vector3(2.25f, 0.95f, 0.85f));
+                    }
+                    else
+                    {
+                        CreateBoxPrimitive("BarrierBody", obs.visualRoot, new Vector3(0f, 0.45f, 0f), new Vector3(2.25f, 0.9f, 0.7f), obstacleLowMaterial, false);
+                        CreateBoxPrimitive("BarrierStripe", obs.visualRoot, new Vector3(0f, 0.78f, -0.36f), new Vector3(2.26f, 0.16f, 0.05f), edgeNeonYellowMaterial, false);
+                    }
                     break;
 
                 case ObstacleKind.HighGate:
                     col.center = new Vector3(0f, 1.85f, 0f);
                     col.size = new Vector3(2.3f, 1.4f, 0.65f);
-                    // Overhead laser bar: player slides under (standing height 1.8m hits, slide height 0.85m passes)
-                    CreateBoxPrimitive("LaserBeam", obs.visualRoot, new Vector3(0f, 1.85f, 0f), new Vector3(2.45f, 1.35f, 0.55f), obstacleHighMaterial, false);
-                    CreateBoxPrimitive("LeftPillar", obs.visualRoot, new Vector3(-1.18f, 1.3f, 0f), new Vector3(0.18f, 2.6f, 0.45f), buildingDarkMaterial, false);
-                    CreateBoxPrimitive("RightPillar", obs.visualRoot, new Vector3(1.18f, 1.3f, 0f), new Vector3(0.18f, 2.6f, 0.45f), buildingDarkMaterial, false);
+                    if (assetCatalog != null && assetCatalog.obstacleHighGate != null)
+                    {
+                        TripoAssetCatalog.TryInstantiateNormalized(assetCatalog.obstacleHighGate, obs.visualRoot, new Vector3(2.55f, 2.6f, 0.8f));
+                        CreateBoxPrimitive("LaserBeam", obs.visualRoot, new Vector3(0f, 1.65f, 0f), new Vector3(2.15f, 0.35f, 0.25f), obstacleHighMaterial, false);
+                    }
+                    else
+                    {
+                        // Overhead laser bar: player slides under (standing height 1.8m hits, slide height 0.85m passes)
+                        CreateBoxPrimitive("LaserBeam", obs.visualRoot, new Vector3(0f, 1.85f, 0f), new Vector3(2.45f, 1.35f, 0.55f), obstacleHighMaterial, false);
+                        CreateBoxPrimitive("LeftPillar", obs.visualRoot, new Vector3(-1.18f, 1.3f, 0f), new Vector3(0.18f, 2.6f, 0.45f), buildingDarkMaterial, false);
+                        CreateBoxPrimitive("RightPillar", obs.visualRoot, new Vector3(1.18f, 1.3f, 0f), new Vector3(0.18f, 2.6f, 0.45f), buildingDarkMaterial, false);
+                    }
                     break;
 
                 case ObstacleKind.FullBlocker:
                     col.center = new Vector3(0f, 1.25f, 0f);
                     col.size = new Vector3(2.2f, 2.5f, 2.6f);
-                    CreateBoxPrimitive("BlockerHull", obs.visualRoot, new Vector3(0f, 1.25f, 0f), new Vector3(2.25f, 2.5f, 2.65f), obstacleFullMaterial, false);
-                    CreateBoxPrimitive("BlockerStrip", obs.visualRoot, new Vector3(0f, 1.5f, -1.34f), new Vector3(2.0f, 0.22f, 0.05f), buildingNeonPinkMaterial, false);
+                    if (assetCatalog != null && assetCatalog.obstacleFullBlocker != null)
+                    {
+                        TripoAssetCatalog.TryInstantiateNormalized(assetCatalog.obstacleFullBlocker, obs.visualRoot, new Vector3(2.3f, 2.5f, 2.65f), 180f);
+                    }
+                    else
+                    {
+                        CreateBoxPrimitive("BlockerHull", obs.visualRoot, new Vector3(0f, 1.25f, 0f), new Vector3(2.25f, 2.5f, 2.65f), obstacleFullMaterial, false);
+                        CreateBoxPrimitive("BlockerStrip", obs.visualRoot, new Vector3(0f, 1.5f, -1.34f), new Vector3(2.0f, 0.22f, 0.05f), buildingNeonPinkMaterial, false);
+                    }
                     break;
 
                 case ObstacleKind.ParrySentinel:
                     col.center = new Vector3(0f, 1.0f, 0f);
                     col.size = new Vector3(1.8f, 2.0f, 1.4f);
-                    var body = CreateBoxPrimitive("SentinelCore", obs.visualRoot, new Vector3(0f, 1.05f, 0f), new Vector3(1.45f, 1.85f, 1.15f), parrySentinelMaterial, false);
-                    obs.telegraphRenderer = body.GetComponent<Renderer>();
+                    if (assetCatalog != null && assetCatalog.obstacleParrySentinel != null)
+                    {
+                        var sentinel = TripoAssetCatalog.TryInstantiateNormalized(assetCatalog.obstacleParrySentinel, obs.visualRoot, new Vector3(1.6f, 1.9f, 1.4f), 180f);
+                        obs.telegraphRenderer = sentinel != null ? sentinel.GetComponentInChildren<Renderer>() : null;
+                    }
+                    else
+                    {
+                        var body = CreateBoxPrimitive("SentinelCore", obs.visualRoot, new Vector3(0f, 1.05f, 0f), new Vector3(1.45f, 1.85f, 1.15f), parrySentinelMaterial, false);
+                        obs.telegraphRenderer = body.GetComponent<Renderer>();
+                    }
 
                     // ZZZ-style cross/diamond yellow parry flash ring in front of enemy
                     var ringHolder = new GameObject("ParryFlashRing");
                     ringHolder.transform.SetParent(obs.visualRoot, false);
-                    ringHolder.transform.localPosition = new Vector3(0f, 1.35f, -0.7f);
+                    ringHolder.transform.localPosition = new Vector3(0f, 1.35f, -0.78f);
                     CreateBoxPrimitive("CrossH", ringHolder.transform, Vector3.zero, new Vector3(1.5f, 0.16f, 0.08f), edgeNeonYellowMaterial, false);
                     CreateBoxPrimitive("CrossV", ringHolder.transform, Vector3.zero, new Vector3(0.16f, 1.5f, 0.08f), edgeNeonYellowMaterial, false);
                     obs.telegraphRing = ringHolder;
@@ -387,8 +453,19 @@ namespace ZenlessRunner
                 case ObstacleKind.Collectible:
                     col.center = new Vector3(0f, 0.9f, 0f);
                     col.size = new Vector3(1.1f, 1.3f, 1.1f);
-                    var gem = CreateBoxPrimitive("GearCoin", obs.visualRoot, new Vector3(0f, 0.95f, 0f), new Vector3(0.65f, 0.65f, 0.65f), collectibleMaterial, false);
-                    gem.transform.localRotation = Quaternion.Euler(35f, 45f, 20f);
+                    if (assetCatalog != null && assetCatalog.pickupRetroTape != null)
+                    {
+                        var pickup = TripoAssetCatalog.TryInstantiateNormalized(assetCatalog.pickupRetroTape, obs.visualRoot, new Vector3(0.75f, 0.75f, 0.75f));
+                        if (pickup != null)
+                        {
+                            pickup.transform.localPosition += new Vector3(0f, 0.65f, 0f);
+                        }
+                    }
+                    else
+                    {
+                        var gem = CreateBoxPrimitive("GearCoin", obs.visualRoot, new Vector3(0f, 0.95f, 0f), new Vector3(0.65f, 0.65f, 0.65f), collectibleMaterial, false);
+                        gem.transform.localRotation = Quaternion.Euler(35f, 45f, 20f);
+                    }
                     break;
             }
 
