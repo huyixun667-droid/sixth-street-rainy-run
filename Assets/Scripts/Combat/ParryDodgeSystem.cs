@@ -1,0 +1,180 @@
+using System;
+using UnityEngine;
+
+namespace ZenlessRunner
+{
+    /// <summary>
+    /// Handles ZZZ-inspired yellow-flash parry windows, bullet-time slow motion, and phase-dodge fallback.
+    /// </summary>
+    public class ParryDodgeSystem : MonoBehaviour
+    {
+        [Header("References")]
+        [SerializeField] private PlayerRunnerController player;
+        [SerializeField] private TrackGenerator trackGenerator;
+        [SerializeField] private RunnerCameraController cameraController;
+
+        [Header("Parry & Bullet-Time Tuning")]
+        [SerializeField] private float parryDetectRange = 12f;
+        [SerializeField] private float parryMinZOffset = -1.2f;
+        [SerializeField] private float parryLaneTolerance = 3.4f;
+        [SerializeField] private float bulletTimeScale = 0.22f;
+        [SerializeField] private float bulletTimeRealDuration = 0.32f;
+        [SerializeField] private float dodgeCooldown = 0.9f;
+
+        public bool IsTargetInParryWindow => CurrentParryTarget != null;
+        public ObstacleBehavior CurrentParryTarget { get; private set; }
+
+        public event Action<int> OnPerfectParry;
+        public event Action OnPhaseDodge;
+
+        private float bulletTimeRemaining;
+        private float dodgeCooldownRemaining;
+        private ObstacleBehavior lastHighlighted;
+
+        public void ConfigureReferences(
+            PlayerRunnerController runner,
+            TrackGenerator track,
+            RunnerCameraController cam)
+        {
+            player = runner;
+            trackGenerator = track;
+            cameraController = cam;
+        }
+
+        private void Update()
+        {
+            float unscaledDt = Time.unscaledDeltaTime;
+
+            if (dodgeCooldownRemaining > 0f)
+            {
+                dodgeCooldownRemaining = Mathf.Max(0f, dodgeCooldownRemaining - unscaledDt);
+            }
+
+            if (bulletTimeRemaining > 0f)
+            {
+                bulletTimeRemaining -= unscaledDt;
+                if (bulletTimeRemaining <= 0f)
+                {
+                    GameLoopManager.RestoreDefaultTimeScale();
+                }
+                else
+                {
+                    float t = Mathf.Clamp01(1f - bulletTimeRemaining / bulletTimeRealDuration);
+                    Time.timeScale = Mathf.Lerp(bulletTimeScale, 1f, t * t);
+                    Time.fixedDeltaTime = 0.02f * Time.timeScale;
+                }
+            }
+
+            ScanForParryTarget();
+        }
+
+        private void ScanForParryTarget()
+        {
+            if (GameLoopManager.Instance == null || GameLoopManager.Instance.State != RunState.Running || player == null || trackGenerator == null)
+            {
+                ClearHighlight();
+                CurrentParryTarget = null;
+                return;
+            }
+
+            Vector3 p = player.transform.position;
+            ObstacleBehavior best = null;
+            float bestZDist = float.MaxValue;
+
+            var list = trackGenerator.ActiveParryTargets;
+            for (int i = 0; i < list.Count; i++)
+            {
+                var candidate = list[i];
+                if (candidate == null || !candidate.gameObject.activeInHierarchy || candidate.IsConsumed)
+                {
+                    continue;
+                }
+
+                Vector3 tp = candidate.transform.position;
+                float dz = tp.z - p.z;
+                if (dz < parryMinZOffset || dz > parryDetectRange)
+                {
+                    continue;
+                }
+
+                if (Mathf.Abs(tp.x - p.x) > parryLaneTolerance)
+                {
+                    continue;
+                }
+
+                if (dz < bestZDist)
+                {
+                    bestZDist = dz;
+                    best = candidate;
+                }
+            }
+
+            if (lastHighlighted != null && lastHighlighted != best)
+            {
+                lastHighlighted.SetTelegraphHighlight(false);
+            }
+
+            CurrentParryTarget = best;
+            lastHighlighted = best;
+
+            if (lastHighlighted != null)
+            {
+                lastHighlighted.SetTelegraphHighlight(true);
+            }
+        }
+
+        private void ClearHighlight()
+        {
+            if (lastHighlighted != null)
+            {
+                lastHighlighted.SetTelegraphHighlight(false);
+                lastHighlighted = null;
+            }
+        }
+
+        /// <summary>
+        /// Triggers a Perfect Parry if a yellow-flash sentinel is inside range, or a short phase dodge otherwise.
+        /// </summary>
+        public bool TryParryOrDodge()
+        {
+            if (GameLoopManager.Instance == null || GameLoopManager.Instance.State != RunState.Running || player == null)
+            {
+                return false;
+            }
+
+            ScanForParryTarget();
+
+            if (CurrentParryTarget != null && !CurrentParryTarget.IsConsumed)
+            {
+                var target = CurrentParryTarget;
+                target.Shatter(new Vector3(UnityEngine.Random.Range(-4f, 4f), 11f, 26f));
+                CurrentParryTarget = null;
+                lastHighlighted = null;
+
+                bulletTimeRemaining = bulletTimeRealDuration;
+                Time.timeScale = bulletTimeScale;
+                Time.fixedDeltaTime = 0.02f * Time.timeScale;
+
+                player.GrantInvulnerability(0.55f);
+
+                int prevScore = GameLoopManager.Instance.Score;
+                GameLoopManager.Instance.RegisterParry(500);
+                int deltaScore = GameLoopManager.Instance.Score - prevScore;
+
+                cameraController?.TriggerParryFeedback();
+                OnPerfectParry?.Invoke(deltaScore);
+                return true;
+            }
+
+            if (dodgeCooldownRemaining <= 0f)
+            {
+                dodgeCooldownRemaining = dodgeCooldown;
+                player.GrantInvulnerability(0.28f);
+                cameraController?.TriggerDashFeedback();
+                OnPhaseDodge?.Invoke();
+            }
+
+            return false;
+        }
+    }
+}
