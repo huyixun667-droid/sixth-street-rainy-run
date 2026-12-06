@@ -12,11 +12,13 @@ namespace ZenlessRunner
         [Header("Runtime Sources")]
         [SerializeField] private ParryDodgeSystem parrySystem;
         [SerializeField] private RunnerAudioController audioController;
+        [SerializeField] private PlayerRunnerController playerController;
 
         [Header("HUD Elements")]
         [SerializeField] private Text scoreText;
         [SerializeField] private Text distanceText;
         [SerializeField] private Text speedText;
+        [SerializeField] private Text agentBadgeText;
         [SerializeField] private Text comboText;
         [SerializeField] private Image parryEnergyFill;
         [SerializeField] private Image[] healthBars;
@@ -25,6 +27,7 @@ namespace ZenlessRunner
         [SerializeField] private Image flashOverlay;
 
         [Header("Overlay & Utility Controls")]
+        [SerializeField] private GameObject gameplayHudRoot;
         [SerializeField] private GameObject readyPanel;
         [SerializeField] private Button startButton;
         [SerializeField] private GameObject lostPanel;
@@ -44,13 +47,16 @@ namespace ZenlessRunner
         private float flashStartAlpha;
         private Color flashColor = Color.yellow;
         private int lastHealth = -1;
+        private int lastCombo = 1;
 
         public void ConfigureReferences(
             ParryDodgeSystem parry,
             RunnerAudioController audio,
+            PlayerRunnerController player,
             Text score,
             Text distance,
             Text speed,
+            Text agentBadge,
             Text combo,
             Image energyFill,
             Image[] hpBars,
@@ -63,19 +69,23 @@ namespace ZenlessRunner
             Text lostSummary,
             Button restartBtn,
             Button muteBtn,
-            Text muteLabel)
+            Text muteLabel,
+            GameObject gameplayHud = null)
         {
             parrySystem = parry;
             audioController = audio;
+            playerController = player;
             scoreText = score;
             distanceText = distance;
             speedText = speed;
+            agentBadgeText = agentBadge;
             comboText = combo;
             parryEnergyFill = energyFill;
             healthBars = hpBars;
             parryAlertBanner = parryAlert;
             perfectSlamText = perfectSlam;
             flashOverlay = fullFlashOverlay;
+            gameplayHudRoot = gameplayHud;
             readyPanel = readyRoot;
             startButton = startBtn;
             lostPanel = lostRoot;
@@ -120,6 +130,12 @@ namespace ZenlessRunner
                 RefreshMuteLabel(audioController.IsMuted);
             }
 
+            if (playerController != null)
+            {
+                playerController.CharacterChanged += RefreshAgentBadge;
+                RefreshAgentBadge(playerController.CurrentCharacterName);
+            }
+
             if (GameLoopManager.Instance != null)
             {
                 lastHealth = GameLoopManager.Instance.Health;
@@ -133,6 +149,7 @@ namespace ZenlessRunner
             if (parrySystem != null)
             {
                 parrySystem.OnPerfectParry += HandlePerfectParry;
+                parrySystem.OnExtremeDodge += HandleExtremeDodge;
             }
 
             if (perfectSlamText != null)
@@ -159,11 +176,17 @@ namespace ZenlessRunner
             if (parrySystem != null)
             {
                 parrySystem.OnPerfectParry -= HandlePerfectParry;
+                parrySystem.OnExtremeDodge -= HandleExtremeDodge;
             }
 
             if (audioController != null)
             {
                 audioController.MuteChanged -= RefreshMuteLabel;
+            }
+
+            if (playerController != null)
+            {
+                playerController.CharacterChanged -= RefreshAgentBadge;
             }
         }
 
@@ -189,7 +212,30 @@ namespace ZenlessRunner
 
                 if (scoreText != null)
                 {
-                    scoreText.text = $"SCORE  {Mathf.RoundToInt(displayedScore):N0}";
+                    scoreText.text = $"{Mathf.RoundToInt(displayedScore):N0}";
+                }
+
+                if (comboText != null)
+                {
+                    bool showCombo = g.State == RunState.Running && g.Combo >= 2;
+                    if (comboText.gameObject.activeSelf != showCombo)
+                    {
+                        comboText.gameObject.SetActive(showCombo);
+                    }
+                    if (g.Combo > lastCombo)
+                    {
+                        comboPunchScale = 1.45f;
+                    }
+                    lastCombo = g.Combo;
+
+                    if (showCombo && playerController != null && Camera.main != null)
+                    {
+                        Vector3 screenPos = Camera.main.WorldToScreenPoint(playerController.transform.position + new Vector3(0f, 2.75f, 0f));
+                        if (screenPos.z > 0f)
+                        {
+                            comboText.rectTransform.position = screenPos;
+                        }
+                    }
                 }
 
                 if (parryEnergyFill != null)
@@ -239,6 +285,11 @@ namespace ZenlessRunner
 
         private void HandleStateChanged(RunState state)
         {
+            if (gameplayHudRoot != null)
+            {
+                gameplayHudRoot.SetActive(state != RunState.Ready);
+            }
+
             if (readyPanel != null)
             {
                 readyPanel.SetActive(state == RunState.Ready);
@@ -250,7 +301,7 @@ namespace ZenlessRunner
                 if (state == RunState.Lost && lostSummaryText != null && GameLoopManager.Instance != null)
                 {
                     var g = GameLoopManager.Instance;
-                    lostSummaryText.text = $"SCORE  {g.Score:N0}\nDIST   {g.Distance:F0} m\nMAX COMBO  x{g.MaxCombo}   |   PARRIES  {g.ParryCount}";
+                    lostSummaryText.text = $"本局得分   <color=#D7FF00>{g.Score:N0}</color>\n奔跑距离   {g.Distance:F0} 米\n最高连击   ×{g.MaxCombo}      完美弹反   {g.ParryCount} 次";
                 }
             }
 
@@ -262,11 +313,24 @@ namespace ZenlessRunner
             comboPunchScale = 1.48f;
             if (perfectSlamText != null)
             {
-                perfectSlamText.text = $"PERFECT PARRY!  +{gainedPoints}";
+                perfectSlamText.text = $"完美弹反！  +{gainedPoints}";
                 perfectSlamText.gameObject.SetActive(true);
                 slamTimer = 0.85f;
             }
             TriggerScreenFlash(new Color(0.85f, 1f, 0f), 0.34f, 0.18f);
+            RefreshStats();
+        }
+
+        private void HandleExtremeDodge(string label, int bonusPoints)
+        {
+            comboPunchScale = 1.42f;
+            if (perfectSlamText != null)
+            {
+                perfectSlamText.text = $"{label}  +{bonusPoints}";
+                perfectSlamText.gameObject.SetActive(true);
+                slamTimer = 0.85f;
+            }
+            TriggerScreenFlash(new Color(0.15f, 0.94f, 1f), 0.26f, 0.22f);
             RefreshStats();
         }
 
@@ -296,7 +360,25 @@ namespace ZenlessRunner
         {
             if (muteButtonLabel != null)
             {
-                muteButtonLabel.text = muted ? "[M] AUDIO: OFF" : "[M] AUDIO: ON";
+                muteButtonLabel.text = muted ? "<color=#D7FF00>M</color>  音效 · 关" : "<color=#D7FF00>M</color>  音效 · 开";
+            }
+        }
+
+        private void RefreshAgentBadge(string agentName)
+        {
+            if (agentBadgeText != null)
+            {
+                string displayName = agentName switch
+                {
+                    "SUNBRINGER" => "蕾妲",
+                    "EOUS" => "伊欧斯",
+                    "ROBIN" => "罗宾",
+                    "CUI" => "阿崔",
+                    "GULLIVER" => "格列佛",
+                    "PLUGBOO" => "插头布",
+                    _ => agentName
+                };
+                agentBadgeText.text = $"{displayName}  ·  <color=#D7FF00>C</color> 换邦布";
             }
         }
 
@@ -310,17 +392,17 @@ namespace ZenlessRunner
 
             if (distanceText != null)
             {
-                distanceText.text = $"{g.Distance:0000} m";
+                distanceText.text = $"{g.Distance:0} 米";
             }
 
             if (speedText != null)
             {
-                speedText.text = $"{g.CurrentSpeed:F1} m/s";
+                speedText.text = $"{g.CurrentSpeed:F1} 米/秒";
             }
 
             if (comboText != null)
             {
-                comboText.text = $"COMBO  x{g.Combo}";
+                comboText.text = $"<size=20>连击</size> <color=#FF5C00>×</color>{g.Combo}";
             }
 
             if (healthBars != null)

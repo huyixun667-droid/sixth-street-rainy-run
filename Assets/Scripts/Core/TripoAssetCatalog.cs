@@ -8,13 +8,24 @@ namespace ZenlessRunner
     [CreateAssetMenu(fileName = "TripoAssetCatalog", menuName = "ZenlessRunner/Tripo Asset Catalog")]
     public class TripoAssetCatalog : ScriptableObject
     {
-        [Header("Player")]
+        [Header("Player & Roster")]
         public GameObject playerModel;
+        public GameObject playerRiggedModel;
+        public bool useRiggedPlayer;
+        public GameObject humanoidPlayerModel;
+        public RuntimeAnimatorController humanoidAnimatorController;
+        public float humanoidYawOffset;
+        public GameObject[] playerRosterModels;
+        public string[] playerRosterNames;
+        public float playerYawOffset;
 
         [Header("Flanking Environment")]
         public GameObject buildingVideoStore;
+        public GameObject buildingCafe;
+        public GameObject buildingIndustrialOffice;
         public GameObject buildingContainerShop;
         public GameObject propStreetLamp;
+        public float buildingYawOffset;
 
         [Header("Track Obstacles & Pickups")]
         public GameObject obstacleLowBarrier;
@@ -38,14 +49,18 @@ namespace ZenlessRunner
                 return null;
             }
 
-            GameObject instance = Object.Instantiate(prefab, parent);
-            instance.name = prefab.name;
-            instance.transform.localPosition = Vector3.zero;
-            instance.transform.localRotation = Quaternion.Euler(0f, yawDegrees, 0f);
-            instance.transform.localScale = Vector3.one;
+            // Preserve the FBX prefab's native axis-conversion rotation & scale (e.g. -90 deg X from Blender/Tripo)
+            var pivot = new GameObject(prefab.name);
+            pivot.transform.SetParent(parent, false);
+            pivot.transform.localPosition = Vector3.zero;
+            pivot.transform.localRotation = Quaternion.Euler(0f, yawDegrees, 0f);
+            pivot.transform.localScale = Vector3.one;
+
+            GameObject instance = Object.Instantiate(prefab, pivot.transform, false);
+            instance.name = prefab.name + "_Mesh";
 
             // Root BoxCollider owns physics; strip any colliders from imported AI meshes
-            Collider[] importedColliders = instance.GetComponentsInChildren<Collider>(true);
+            Collider[] importedColliders = pivot.GetComponentsInChildren<Collider>(true);
             for (int i = 0; i < importedColliders.Length; i++)
             {
                 if (Application.isPlaying)
@@ -58,29 +73,29 @@ namespace ZenlessRunner
                 }
             }
 
-            if (!TryComputeRendererBounds(instance, out Bounds bounds))
+            if (!TryComputeRendererBounds(pivot, out Bounds bounds))
             {
-                return instance;
+                return pivot;
             }
 
             Vector3 size = bounds.size;
-            float sx = size.x > 0.001f ? targetSize.x / size.x : 1f;
-            float sy = size.y > 0.001f ? targetSize.y / size.y : 1f;
-            float sz = size.z > 0.001f ? targetSize.z / size.z : 1f;
+            float sx = size.x > 0.0001f ? targetSize.x / size.x : 1f;
+            float sy = size.y > 0.0001f ? targetSize.y / size.y : 1f;
+            float sz = size.z > 0.0001f ? targetSize.z / size.z : 1f;
             float uniformScale = Mathf.Min(sx, sy, sz);
-            instance.transform.localScale = Vector3.one * uniformScale;
+            pivot.transform.localScale = Vector3.one * uniformScale;
 
-            if (TryComputeRendererBounds(instance, out Bounds scaledBounds))
+            if (TryComputeRendererBounds(pivot, out Bounds scaledBounds))
             {
                 Vector3 anchor = parent.position;
                 Vector3 delta = new Vector3(
                     anchor.x - scaledBounds.center.x,
                     anchor.y - scaledBounds.min.y,
                     anchor.z - scaledBounds.center.z);
-                instance.transform.position += delta;
+                pivot.transform.position += delta;
             }
 
-            return instance;
+            return pivot;
         }
 
         private static bool TryComputeRendererBounds(GameObject root, out Bounds combined)

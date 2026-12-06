@@ -13,7 +13,7 @@ namespace ZenlessRunner
         private const int SampleRate = 44100;
 
         [Header("Gain Layer")]
-        [SerializeField, Range(0f, 1f)] private float musicVolume = 0.42f;
+        [SerializeField, Range(0f, 1f)] private float musicVolume = 0f;
         [SerializeField, Range(0f, 1f)] private float sfxVolume = 0.78f;
 
         public float MusicVolume => IsMuted ? 0f : musicVolume;
@@ -36,6 +36,7 @@ namespace ZenlessRunner
         private AudioClip sfxParry;
         private AudioClip sfxDamage;
         private AudioClip sfxUiClick;
+        private AudioClip sfxFootstep;
 
         private void Awake()
         {
@@ -105,6 +106,7 @@ namespace ZenlessRunner
         public void PlayParry() => PlaySfx(sfxParry, 1.0f, 1.0f);
         public void PlayDamage() => PlaySfx(sfxDamage, 0.9f, 1.0f);
         public void PlayUiClick() => PlaySfx(sfxUiClick, 0.55f, 1.0f);
+        public void PlayFootstep() => PlaySfx(sfxFootstep, 0.52f, UnityEngine.Random.Range(0.92f, 1.12f));
 
         private void PlaySfx(AudioClip clip, float scale, float pitch)
         {
@@ -140,6 +142,7 @@ namespace ZenlessRunner
             sfxParry = BuildParryClangClip("SFX_Parry", 0.38f);
             sfxDamage = BuildDamageClip("SFX_Damage", 0.22f);
             sfxUiClick = BuildNoiseSweepClip("SFX_UiClick", 0.025f, 0.38f);
+            sfxFootstep = BuildFootstepClip("SFX_Footstep", 0.055f);
 
             HasValidClips = bgmClip != null && bgmClip.length > 0f
                 && sfxParry != null && sfxParry.length > 0f
@@ -209,6 +212,35 @@ namespace ZenlessRunner
 
             ApplyEdgeFade(samples);
             var clip = AudioClip.Create("BGM_NeonGroove128", totalSamples, 1, SampleRate, false);
+            clip.SetData(samples, 0);
+            return clip;
+        }
+
+        private static AudioClip BuildFootstepClip(string name, float duration)
+        {
+            int count = Mathf.Max(64, Mathf.RoundToInt(duration * SampleRate));
+            float[] samples = new float[count];
+            var rng = new System.Random(2026);
+            float prevNoise = 0f;
+            float phase = 0f;
+            for (int i = 0; i < count; i++)
+            {
+                float t = i / (float)SampleRate;
+                float u = i / (float)count;
+                float env = Mathf.Exp(-t * 68f);
+                float freq = Mathf.Lerp(320f, 140f, Mathf.Min(1f, u * 2.2f));
+                phase += 2f * Mathf.PI * freq / SampleRate;
+                float thump = Mathf.Sin(phase) * 0.65f;
+
+                float raw = (float)(rng.NextDouble() * 2.0 - 1.0);
+                float hp = raw - prevNoise * 0.85f;
+                prevNoise = raw;
+                float tap = hp * Mathf.Exp(-t * 110f) * 0.45f;
+
+                samples[i] = Mathf.Clamp((thump + tap) * env * 0.72f, -0.9f, 0.9f);
+            }
+            ApplyEdgeFade(samples);
+            var clip = AudioClip.Create(name, count, 1, SampleRate, false);
             clip.SetData(samples, 0);
             return clip;
         }

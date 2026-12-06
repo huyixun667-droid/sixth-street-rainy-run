@@ -11,6 +11,14 @@ namespace ZenlessRunner
         [SerializeField] private Transform playerTransform;
         [SerializeField] private Transform cameraTransform;
 
+        [SerializeField, Range(0f, 1f)] private float showerChance = .65f;
+        private readonly System.Random weatherRandom = new();
+        private bool wasRunning;
+        private float showerStart;
+        private float showerEnd;
+
+        private static readonly int RainStrength = Shader.PropertyToID("_RunnerRainStrength");
+        private ParticleSystem rain;
         private ParticleSystem hoverTrailSystem;
         private ParticleSystem speedLinesSystem;
         private ParticleSystem parryBurstSystem;
@@ -25,13 +33,13 @@ namespace ZenlessRunner
         private static readonly Color ParryGold = new Color(1f, 0.90f, 0.05f, 1f);
         private static readonly Color MagentaNeon = new Color(1f, 0.165f, 0.427f, 1f);
 
-        public int SystemCount => 5;
+        public int SystemCount => 6;
 
         public int ActiveParticleCount
         {
             get
             {
-                int total = 0;
+                int total = rain != null ? rain.particleCount : 0;
                 if (hoverTrailSystem != null) total += hoverTrailSystem.particleCount;
                 if (speedLinesSystem != null) total += speedLinesSystem.particleCount;
                 if (parryBurstSystem != null) total += parryBurstSystem.particleCount;
@@ -62,10 +70,13 @@ namespace ZenlessRunner
 
             CreateParticleMaterial();
             BuildPooledSystems();
+            rain = BuildRain();
+            Shader.SetGlobalFloat(RainStrength, 0f);
         }
 
         private void OnDestroy()
         {
+            Shader.SetGlobalFloat(RainStrength, 0f);
             if (particleMaterial != null) Destroy(particleMaterial);
             if (softGlowTexture != null) Destroy(softGlowTexture);
         }
@@ -74,6 +85,27 @@ namespace ZenlessRunner
         {
             var gm = GameLoopManager.Instance;
             bool running = gm != null && gm.State == RunState.Running;
+            if (running && !wasRunning)
+            {
+                showerStart = weatherRandom.NextDouble() < showerChance
+                    ? Mathf.Lerp(5f, 8f, (float)weatherRandom.NextDouble())
+                    : float.PositiveInfinity;
+                showerEnd = showerStart + Mathf.Lerp(6f, 10f, (float)weatherRandom.NextDouble());
+            }
+            wasRunning = running;
+
+            float rainAmount = 0f;
+            if (running)
+            {
+                float elapsed = gm.ElapsedRunTime;
+                float fadeIn = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01((elapsed - showerStart) / 1.25f));
+                float fadeOut = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01((showerEnd - elapsed) / 1.75f));
+                rainAmount = fadeIn * fadeOut;
+            }
+            Shader.SetGlobalFloat(RainStrength, rainAmount);
+            var rainfall = rain.emission;
+            rainfall.rateOverTime = 440f * rainAmount;
+            if (rainAmount <= 0f && rain.particleCount > 0) rain.Clear();
 
             if (hoverTrailSystem != null)
             {
@@ -158,6 +190,30 @@ namespace ZenlessRunner
             Shader spriteShader = Shader.Find("Sprites/Default");
             particleMaterial = new Material(spriteShader);
             particleMaterial.mainTexture = softGlowTexture;
+        }
+
+        private ParticleSystem BuildRain()
+        {
+            var emitter = new GameObject("Run weather rain");
+            emitter.layer = 4;
+            emitter.transform.SetParent(playerTransform != null ? playerTransform : transform, false);
+            emitter.transform.localPosition = new Vector3(0f, 9f, 13f);
+            emitter.transform.localRotation = Quaternion.LookRotation(new Vector3(.12f, -1f, 0f), Vector3.forward);
+            var system = emitter.AddComponent<ParticleSystem>();
+            var main = system.main;
+            main.simulationSpace = ParticleSystemSimulationSpace.World;
+            main.startLifetime = .58f;
+            main.startSpeed = new ParticleSystem.MinMaxCurve(14f, 17f);
+            main.startSize = new ParticleSystem.MinMaxCurve(.028f, .052f);
+            main.startColor = new Color(.65f, .76f, .88f, .46f);
+            main.maxParticles = 320;
+            var emission = system.emission;
+            emission.rateOverTime = 0f;
+            var shape = system.shape;
+            shape.shapeType = ParticleSystemShapeType.Box;
+            shape.scale = new Vector3(18f, 29f, .2f);
+            ConfigureRenderer(system, ParticleSystemRenderMode.Stretch, 8f);
+            return system;
         }
 
         private void BuildPooledSystems()

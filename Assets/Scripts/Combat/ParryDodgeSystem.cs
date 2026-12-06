@@ -28,9 +28,12 @@ namespace ZenlessRunner
 
         public event Action<int> OnPerfectParry;
         public event Action OnPhaseDodge;
+        public event Action<string, int> OnExtremeDodge;
 
         private float bulletTimeRemaining;
+        private float activeBulletDuration = 0.32f;
         private float dodgeCooldownRemaining;
+        private float extremeCooldownRemaining;
         private ObstacleBehavior lastHighlighted;
 
         public void ConfigureReferences(
@@ -56,6 +59,11 @@ namespace ZenlessRunner
                 dodgeCooldownRemaining = Mathf.Max(0f, dodgeCooldownRemaining - unscaledDt);
             }
 
+            if (extremeCooldownRemaining > 0f)
+            {
+                extremeCooldownRemaining = Mathf.Max(0f, extremeCooldownRemaining - unscaledDt);
+            }
+
             if (bulletTimeRemaining > 0f)
             {
                 bulletTimeRemaining -= unscaledDt;
@@ -65,7 +73,8 @@ namespace ZenlessRunner
                 }
                 else
                 {
-                    float t = Mathf.Clamp01(1f - bulletTimeRemaining / bulletTimeRealDuration);
+                    float denom = Mathf.Max(0.05f, activeBulletDuration);
+                    float t = Mathf.Clamp01(1f - bulletTimeRemaining / denom);
                     Time.timeScale = Mathf.Lerp(bulletTimeScale, 1f, t * t);
                     Time.fixedDeltaTime = 0.02f * Time.timeScale;
                 }
@@ -158,6 +167,7 @@ namespace ZenlessRunner
                 CurrentParryTarget = null;
                 lastHighlighted = null;
 
+                activeBulletDuration = bulletTimeRealDuration;
                 bulletTimeRemaining = bulletTimeRealDuration;
                 Time.timeScale = bulletTimeScale;
                 Time.fixedDeltaTime = 0.02f * Time.timeScale;
@@ -187,6 +197,39 @@ namespace ZenlessRunner
             }
 
             return false;
+        }
+
+        public bool TryTriggerExtremeAction(bool isSlide, bool forceTrigger = false)
+        {
+            if (GameLoopManager.Instance == null || GameLoopManager.Instance.State != RunState.Running || player == null)
+            {
+                return false;
+            }
+
+            if (extremeCooldownRemaining > 0f)
+            {
+                return false;
+            }
+
+            ObstacleKind requiredKind = isSlide ? ObstacleKind.HighGate : ObstacleKind.LowBarrier;
+            bool nearMiss = forceTrigger || (trackGenerator != null && trackGenerator.HasNearMissObstacle(player.transform.position, requiredKind, 6.5f, 1.65f));
+            if (!nearMiss)
+            {
+                return false;
+            }
+
+            extremeCooldownRemaining = 0.75f;
+            activeBulletDuration = 0.68f;
+            bulletTimeRemaining = 0.68f;
+            Time.timeScale = 0.20f;
+            Time.fixedDeltaTime = 0.02f * Time.timeScale;
+
+            cameraController?.TriggerExtremeFocus(isSlide, 0.78f);
+            vfxController?.PlayPickupBurst(player.transform.position);
+            audioController?.PlayParry();
+            GameLoopManager.Instance.AddScore(300, true);
+            OnExtremeDodge?.Invoke(isSlide ? "极限滑铲！" : "极限跳跃！", 300);
+            return true;
         }
     }
 }

@@ -1,0 +1,3 @@
+Source meshes from Grab3D, published under CC0. Adapted for ZenlessRunner3D.
+https://grab3d.com/models/electronics/electrical-cabinet/
+https://grab3d.com/models/city/road-barrier-highway/

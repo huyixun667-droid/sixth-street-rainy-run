@@ -12,12 +12,33 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: ae14b11fec9de754e9a8af04588cad05, type: 3}
   m_Name: TripoAssetCatalog
   m_EditorClassIdentifier: Assembly-CSharp::ZenlessRunner.TripoAssetCatalog
-  playerModel: {fileID: 0}
-  buildingVideoStore: {fileID: 0}
+  playerModel: {fileID: 919132149155446097, guid: bfb5406b211a81d4fabde44d498afd55, type: 3}
+  playerRiggedModel: {fileID: 919132149155446097, guid: 7b3072fe714d86742ac8d56b08b025f2, type: 3}
+  useRiggedPlayer: 1
+  humanoidPlayerModel: {fileID: 0}
+  humanoidAnimatorController: {fileID: 0}
+  humanoidYawOffset: 0
+  playerRosterModels:
+  - {fileID: 919132149155446097, guid: 7b3072fe714d86742ac8d56b08b025f2, type: 3}
+  - {fileID: 919132149155446097, guid: b356d62d4a1216544980db51ccb5d081, type: 3}
+  - {fileID: 919132149155446097, guid: 5a60a6bf03090ec43a1f57953ecf8e7b, type: 3}
+  - {fileID: 919132149155446097, guid: bfb5406b211a81d4fabde44d498afd55, type: 3}
+  - {fileID: 919132149155446097, guid: 2cf767393b36bce4ba7748fce93d6349, type: 3}
+  playerRosterNames:
+  - EOUS
+  - ROBIN
+  - CUI
+  - GULLIVER
+  - PLUGBOO
+  playerYawOffset: 0
+  buildingVideoStore: {fileID: 919132149155446097, guid: 3ef6f03a43fdeb84987dc7c841b08779, type: 3}
+  buildingCafe: {fileID: 919132149155446097, guid: 8aaaf1e5e37c32649bffb25591cdf36b, type: 3}
+  buildingIndustrialOffice: {fileID: 919132149155446097, guid: 76440aa7f320c2a44b97a3e78061a154, type: 3}
   buildingContainerShop: {fileID: 0}
   propStreetLamp: {fileID: 0}
-  obstacleLowBarrier: {fileID: 0}
-  obstacleHighGate: {fileID: 0}
+  buildingYawOffset: 0
+  obstacleLowBarrier: {fileID: 919132149155446097, guid: 49aae711a568dde4ab51369b2e0a6fdf, type: 3}
+  obstacleHighGate: {fileID: 919132149155446097, guid: a61d57230c1405843814cb1816cb98e6, type: 3}
   obstacleFullBlocker: {fileID: 0}
   obstacleParrySentinel: {fileID: 0}
   pickupRetroTape: {fileID: 0}

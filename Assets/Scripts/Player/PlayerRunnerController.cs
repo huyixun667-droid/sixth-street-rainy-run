@@ -1,3 +1,4 @@
+using System;
 using UnityEngine;
 using UnityEngine.InputSystem;
 
@@ -5,7 +6,8 @@ namespace ZenlessRunner
 {
     /// <summary>
     /// Kinematic 3-lane parkour character controller using Unity's New Input System.
-    /// Keeps BoxCollider on root while delegating all visual tilt/squash/models to VisualRoot.
+    /// Supports C-key live Bangboo roster swapping, optional Generic rigged Animator,
+    /// and a glowing hoverboard + Q-bounce waddle fallback for static models.
     /// </summary>
     [RequireComponent(typeof(BoxCollider), typeof(Rigidbody))]
     public class PlayerRunnerController : MonoBehaviour
@@ -18,6 +20,10 @@ namespace ZenlessRunner
         [SerializeField] private RunnerCameraController cameraController;
         [SerializeField] private RunnerVfxController vfxController;
         [SerializeField] private RunnerAudioController audioController;
+        [SerializeField] private TripoAssetCatalog assetCatalog;
+        [SerializeField] private Material hoverboardTrimMaterial;
+        [SerializeField] private Material hoverboardBodyMaterial;
+        [SerializeField] private RuntimeAnimatorController riggedAnimatorController;
 
         [Header("Lane & Vertical Tuning")]
         [SerializeField] private float laneWidth = 3.0f;
@@ -33,9 +39,21 @@ namespace ZenlessRunner
         public bool IsSliding { get; private set; }
         public bool IsInvulnerable => invulnerableTimer > 0f;
         public float VerticalVelocity => verticalVelocity;
+        public int CurrentCharacterIndex { get; private set; }
+        public string CurrentCharacterName { get; private set; } = "GULLIVER";
+        public bool IsUsingRiggedAnimator { get; private set; }
+
+        public event Action<string> CharacterChanged;
 
         private BoxCollider bodyCollider;
+        private Animator riggedAnimator;
         private float currentX;
+
+        private static readonly int AnimIsRunning = Animator.StringToHash("IsRunning");
+        private static readonly int AnimIsGrounded = Animator.StringToHash("IsGrounded");
+        private static readonly int AnimIsSliding = Animator.StringToHash("IsSliding");
+        private static readonly int AnimJump = Animator.StringToHash("Jump");
+        private static readonly int AnimHit = Animator.StringToHash("Hit");
         private float currentY;
         private float verticalVelocity;
         private float slideTimer;
@@ -44,6 +62,8 @@ namespace ZenlessRunner
         private bool fastFalling;
         private float squashY = 1f;
         private float rollAngle;
+        private float swapPopScale = 1f;
+        private float footstepTimer;
 
         private readonly Vector3 standingColliderCenter = new Vector3(0f, 0.9f, 0f);
         private readonly Vector3 standingColliderSize = new Vector3(0.9f, 1.8f, 0.9f);
@@ -60,6 +80,8 @@ namespace ZenlessRunner
             var rb = GetComponent<Rigidbody>();
             rb.isKinematic = true;
             rb.useGravity = false;
+
+            DetectInitialCharacterState();
         }
 
         public void ConfigureReferences(
@@ -69,7 +91,11 @@ namespace ZenlessRunner
             ParryDodgeSystem parry,
             RunnerCameraController cam,
             RunnerVfxController vfx,
-            RunnerAudioController audio)
+            RunnerAudioController audio,
+            TripoAssetCatalog catalog,
+            Material boardTrimMat,
+            Material boardBodyMat,
+            RuntimeAnimatorController animCtrl)
         {
             visualRoot = visual;
             cameraFollowProxy = followProxy;
@@ -78,18 +104,46 @@ namespace ZenlessRunner
             cameraController = cam;
             vfxController = vfx;
             audioController = audio;
+            assetCatalog = catalog;
+            hoverboardTrimMaterial = boardTrimMat;
+            hoverboardBodyMaterial = boardBodyMat;
+            riggedAnimatorController = animCtrl;
+            DetectInitialCharacterState();
+        }
+
+        private void DetectInitialCharacterState()
+        {
+            if (assetCatalog != null && assetCatalog.playerRosterNames != null && assetCatalog.playerRosterNames.Length > 0)
+            {
+                CurrentCharacterName = assetCatalog.playerRosterNames[0];
+            }
+
+            if (visualRoot != null)
+            {
+                riggedAnimator = visualRoot.GetComponentInChildren<Animator>(true);
+                IsUsingRiggedAnimator = riggedAnimator != null && riggedAnimator.runtimeAnimatorController != null;
+            }
         }
 
         private void Update()
         {
+            var kb = Keyboard.current;
+            if (kb != null && kb.cKey.wasPressedThisFrame)
+            {
+                SwitchNextCharacter();
+            }
+
             if (GameLoopManager.Instance == null || GameLoopManager.Instance.State != RunState.Running)
             {
+                SyncRiggedAnimator(false);
+                UpdateIdleVisual(Time.unscaledDeltaTime);
                 UpdateCameraProxies();
                 return;
             }
 
             HandleInputs();
             MoveCharacter(Time.deltaTime);
+            SyncRiggedAnimator(true);
             UpdateVisualPresentation(Time.deltaTime);
             UpdateCameraProxies();
         }
@@ -130,8 +184,178 @@ namespace ZenlessRunner
         }
 
         /// <summary>
-        /// Public action hook for player input or automated tests.
+        /// Cycles through available 3D Bangboo models inside VisualRoot live without disrupting physics.
         /// </summary>
+        public void SelectCharacter(int idx)
+        {
+            if (assetCatalog == null || assetCatalog.playerRosterModels == null || assetCatalog.playerRosterModels.Length == 0 || visualRoot == null)
+            {
+                return;
+            }
+
+            RebuildVisualForIndex(idx);
+            CharacterChanged?.Invoke(CurrentCharacterName);
+        }
+
+        public void SetVisualVisible(bool visible)
+        {
+            if (visualRoot != null && visualRoot.gameObject.activeSelf != visible)
+            {
+                visualRoot.gameObject.SetActive(visible);
+            }
+        }
+
+        public void SwitchNextCharacter()
+        {
+            if (assetCatalog == null || assetCatalog.playerRosterModels == null || assetCatalog.playerRosterModels.Length == 0 || visualRoot == null)
+            {
+                return;
+            }
+
+            CurrentCharacterIndex = (CurrentCharacterIndex + 1) % assetCatalog.playerRosterModels.Length;
+            RebuildVisualForIndex(CurrentCharacterIndex);
+            swapPopScale = 1.28f;
+            vfxController?.PlayPickupBurst(transform.position);
+            audioController?.PlayUiClick();
+            CharacterChanged?.Invoke(CurrentCharacterName);
+        }
+
+        public void RebuildVisualForIndex(int idx)
+        {
+            if (visualRoot == null || assetCatalog == null || assetCatalog.playerRosterModels == null || assetCatalog.playerRosterModels.Length == 0)
+            {
+                return;
+            }
+
+            idx = Mathf.Clamp(idx, 0, assetCatalog.playerRosterModels.Length - 1);
+            CurrentCharacterIndex = idx;
+
+            for (int i = visualRoot.childCount - 1; i >= 0; i--)
+            {
+                if (Application.isPlaying)
+                {
+                    Destroy(visualRoot.GetChild(i).gameObject);
+                }
+                else
+                {
+                    DestroyImmediate(visualRoot.GetChild(i).gameObject);
+                }
+            }
+
+            CurrentCharacterName = (assetCatalog.playerRosterNames != null && idx < assetCatalog.playerRosterNames.Length)
+                ? assetCatalog.playerRosterNames[idx]
+                : $"AGENT_{idx + 1}";
+
+            bool useHumanoid = string.Equals(CurrentCharacterName, "SUNBRINGER", StringComparison.OrdinalIgnoreCase)
+                && assetCatalog.humanoidPlayerModel != null;
+            bool useRig = string.Equals(CurrentCharacterName, "EOUS", StringComparison.OrdinalIgnoreCase)
+                && assetCatalog.useRiggedPlayer && assetCatalog.playerRiggedModel != null;
+
+            GameObject prefab = useHumanoid
+                ? assetCatalog.humanoidPlayerModel
+                : (useRig ? assetCatalog.playerRiggedModel : assetCatalog.playerRosterModels[idx]);
+
+            if (prefab == null)
+            {
+                return;
+            }
+
+            if (useHumanoid)
+            {
+                var inst = TripoAssetCatalog.TryInstantiateNormalized(
+                    prefab,
+                    visualRoot,
+                    new Vector3(1.45f, 2.35f, 1.45f),
+                    assetCatalog.humanoidYawOffset);
+
+                var humanCtrl = assetCatalog.humanoidAnimatorController != null
+                    ? assetCatalog.humanoidAnimatorController
+                    : riggedAnimatorController;
+
+                if (inst != null && humanCtrl != null)
+                {
+                    GameObject animTarget = inst.transform.childCount > 0 ? inst.transform.GetChild(0).gameObject : inst;
+                    var anim = animTarget.GetComponent<Animator>();
+                    if (anim == null) anim = animTarget.AddComponent<Animator>();
+                    anim.runtimeAnimatorController = humanCtrl;
+                    anim.applyRootMotion = false;
+                    anim.cullingMode = AnimatorCullingMode.AlwaysAnimate;
+                    riggedAnimator = anim;
+                }
+                else
+                {
+                    riggedAnimator = null;
+                }
+                IsUsingRiggedAnimator = riggedAnimator != null;
+            }
+            else if (useRig)
+            {
+                var inst = TripoAssetCatalog.TryInstantiateNormalized(
+                    prefab,
+                    visualRoot,
+                    new Vector3(1.68f, 2.38f, 1.68f),
+                    assetCatalog.playerYawOffset);
+
+                if (inst != null && riggedAnimatorController != null)
+                {
+                    GameObject animTarget = inst.transform.childCount > 0 ? inst.transform.GetChild(0).gameObject : inst;
+                    var anim = animTarget.GetComponent<Animator>();
+                    if (anim == null) anim = animTarget.AddComponent<Animator>();
+                    anim.runtimeAnimatorController = riggedAnimatorController;
+                    anim.applyRootMotion = false;
+                    anim.cullingMode = AnimatorCullingMode.AlwaysAnimate;
+                    riggedAnimator = anim;
+                }
+                else
+                {
+                    riggedAnimator = null;
+                }
+                IsUsingRiggedAnimator = riggedAnimator != null;
+            }
+            else
+            {
+                riggedAnimator = null;
+                // Static Bangboo riding a glowing neon hoverboard
+                BuildHoverboardVisual(visualRoot, hoverboardBodyMaterial, hoverboardTrimMaterial);
+                var standAnchor = new GameObject("BangbooStandAnchor");
+                standAnchor.transform.SetParent(visualRoot, false);
+                standAnchor.transform.localPosition = new Vector3(0f, 0.16f, 0f);
+                TripoAssetCatalog.TryInstantiateNormalized(
+                    prefab,
+                    standAnchor.transform,
+                    new Vector3(1.05f, 1.56f, 1.05f),
+                    assetCatalog.playerYawOffset);
+                IsUsingRiggedAnimator = false;
+            }
+        }
+
+        public static void BuildHoverboardVisual(Transform parent, Material bodyMat, Material trimMat)
+        {
+            var deck = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            deck.name = "NeonHoverboard";
+            deck.transform.SetParent(parent, false);
+            deck.transform.localPosition = new Vector3(0f, 0.11f, 0.04f);
+            deck.transform.localScale = new Vector3(0.68f, 0.08f, 1.24f);
+            var c1 = deck.GetComponent<Collider>();
+            if (c1 != null)
+            {
+                if (Application.isPlaying) Destroy(c1); else DestroyImmediate(c1);
+            }
+            if (bodyMat != null) deck.GetComponent<Renderer>().sharedMaterial = bodyMat;
+
+            var rail = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            rail.name = "NeonHoverboardTrim";
+            rail.transform.SetParent(parent, false);
+            rail.transform.localPosition = new Vector3(0f, 0.105f, 0.04f);
+            rail.transform.localScale = new Vector3(0.74f, 0.05f, 1.12f);
+            var c2 = rail.GetComponent<Collider>();
+            if (c2 != null)
+            {
+                if (Application.isPlaying) Destroy(c2); else DestroyImmediate(c2);
+            }
+            if (trimMat != null) rail.GetComponent<Renderer>().sharedMaterial = trimMat;
+        }
+
         public void TriggerLaneChange(int delta)
         {
             int prev = CurrentLane;
@@ -142,17 +366,11 @@ namespace ZenlessRunner
             }
         }
 
-        /// <summary>
-        /// Public jump action hook (buffered for responsive takeoff).
-        /// </summary>
         public void TriggerJump()
         {
             jumpBufferTimer = 0.14f;
         }
 
-        /// <summary>
-        /// Public slide or airborne fast-fall action hook.
-        /// </summary>
         public void TriggerSlide()
         {
             if (IsGrounded)
@@ -166,9 +384,6 @@ namespace ZenlessRunner
             }
         }
 
-        /// <summary>
-        /// Public parry/dodge action hook.
-        /// </summary>
         public bool TriggerParry()
         {
             return parrySystem != null && parrySystem.TryParryOrDodge();
@@ -185,6 +400,8 @@ namespace ZenlessRunner
             slideTimer = slideDuration;
             bodyCollider.center = slidingColliderCenter;
             bodyCollider.size = slidingColliderSize;
+            footstepTimer = 0.08f;
+            parrySystem?.TryTriggerExtremeAction(true);
             audioController?.PlaySlide();
             vfxController?.PlayLandingPuff(transform.position);
         }
@@ -208,7 +425,6 @@ namespace ZenlessRunner
                 jumpBufferTimer = Mathf.Max(0f, jumpBufferTimer - dt);
             }
 
-            // Buffered jump execution
             if (jumpBufferTimer > 0f && IsGrounded)
             {
                 if (IsSliding)
@@ -221,11 +437,16 @@ namespace ZenlessRunner
                 verticalVelocity = jumpVelocity;
                 jumpBufferTimer = 0f;
                 squashY = 1.24f;
+                footstepTimer = 0.08f;
+                if (IsUsingRiggedAnimator && riggedAnimator != null)
+                {
+                    riggedAnimator.SetTrigger(AnimJump);
+                }
+                parrySystem?.TryTriggerExtremeAction(false);
                 audioController?.PlayJump();
                 vfxController?.PlayLandingPuff(transform.position);
             }
 
-            // Slide timer
             if (IsSliding)
             {
                 slideTimer -= dt;
@@ -235,7 +456,6 @@ namespace ZenlessRunner
                 }
             }
 
-            // Vertical motion
             if (!IsGrounded)
             {
                 verticalVelocity += gravity * dt;
@@ -256,16 +476,47 @@ namespace ZenlessRunner
                 }
             }
 
-            // Lateral lane movement
             float targetX = CurrentLane * laneWidth;
             float prevX = currentX;
             currentX = Mathf.Lerp(currentX, targetX, 1f - Mathf.Exp(-laneSwitchSpeed * dt));
             float lateralVel = dt > 0.0001f ? (currentX - prevX) / dt : 0f;
             rollAngle = Mathf.Lerp(rollAngle, Mathf.Clamp(-lateralVel * 1.4f, -maxTiltDegrees, maxTiltDegrees), 1f - Mathf.Exp(-18f * dt));
 
-            // Forward progression along +Z
             float nextZ = transform.position.z + GameLoopManager.Instance.CurrentSpeed * dt;
             transform.position = new Vector3(currentX, currentY, nextZ);
+
+            if (IsGrounded && !IsSliding)
+            {
+                footstepTimer -= dt;
+                if (footstepTimer <= 0f)
+                {
+                    audioController?.PlayFootstep();
+                    float spd = Mathf.Max(12f, GameLoopManager.Instance.CurrentSpeed);
+                    footstepTimer = Mathf.Clamp(0.29f * (16f / spd), 0.16f, 0.29f);
+                }
+            }
+        }
+
+        private void SyncRiggedAnimator(bool isRunning)
+        {
+            if (!IsUsingRiggedAnimator || riggedAnimator == null || !riggedAnimator.isActiveAndEnabled)
+            {
+                return;
+            }
+
+            riggedAnimator.SetBool(AnimIsRunning, isRunning);
+            riggedAnimator.SetBool(AnimIsGrounded, IsGrounded);
+            riggedAnimator.SetBool(AnimIsSliding, IsSliding);
+        }
+
+        private void UpdateIdleVisual(float dt)
+        {
+            if (visualRoot == null) return;
+            swapPopScale = Mathf.Lerp(swapPopScale, 1f, 1f - Mathf.Exp(-14f * dt));
+            float idleBob = IsUsingRiggedAnimator ? 0f : Mathf.Sin(Time.unscaledTime * 3.2f) * 0.04f;
+            visualRoot.localPosition = new Vector3(0f, idleBob, 0f);
+            visualRoot.localScale = Vector3.one * swapPopScale;
+            visualRoot.localRotation = Quaternion.identity;
         }
 
         private void UpdateVisualPresentation(float dt)
@@ -275,15 +526,38 @@ namespace ZenlessRunner
                 return;
             }
 
-            float targetSquash = IsSliding ? 0.48f : 1.0f;
-            squashY = Mathf.Lerp(squashY, targetSquash, 1f - Mathf.Exp(-16f * dt));
-            float xzCompensate = Mathf.Sqrt(1f / Mathf.Max(0.4f, squashY));
-            visualRoot.localScale = new Vector3(xzCompensate, squashY, xzCompensate);
+            swapPopScale = Mathf.Lerp(swapPopScale, 1f, 1f - Mathf.Exp(-14f * dt));
 
-            float forwardLean = IsSliding ? -16f : 10f;
-            visualRoot.localRotation = Quaternion.Euler(forwardLean, 0f, rollAngle);
+            if (IsUsingRiggedAnimator)
+            {
+                squashY = Mathf.Lerp(squashY, 1.0f, 1f - Mathf.Exp(-14f * dt));
+                float rigY = IsSliding ? 1.0f : Mathf.Clamp(squashY, 0.84f, 1.18f);
+                float rigXZ = Mathf.Sqrt(1f / rigY);
+                visualRoot.localScale = new Vector3(rigXZ, rigY, rigXZ) * swapPopScale;
+                visualRoot.localPosition = Vector3.zero;
+                visualRoot.localRotation = Quaternion.Euler(0f, 0f, rollAngle * 0.4f);
+            }
+            else
+            {
+                float targetSquash = IsSliding ? 0.48f : 1.0f;
+                squashY = Mathf.Lerp(squashY, targetSquash, 1f - Mathf.Exp(-16f * dt));
+                float xzCompensate = Mathf.Sqrt(1f / Mathf.Max(0.4f, squashY));
+                visualRoot.localScale = new Vector3(xzCompensate, squashY, xzCompensate) * swapPopScale;
 
-            // Invulnerability pulse (keep VisualRoot visible at all times)
+                // Lively Q-bounce hover/waddle when using static hoverboard Bangboo
+                float bounceY = 0f;
+                float waddleZ = 0f;
+                if (IsGrounded && !IsSliding)
+                {
+                    bounceY = Mathf.Abs(Mathf.Sin(Time.time * 12f)) * 0.075f;
+                    waddleZ = Mathf.Sin(Time.time * 12f) * 4.5f;
+                }
+
+                visualRoot.localPosition = new Vector3(0f, bounceY, 0f);
+                float forwardLean = IsSliding ? -16f : 8f;
+                visualRoot.localRotation = Quaternion.Euler(forwardLean, 0f, rollAngle + waddleZ);
+            }
+
             if (invulnerableTimer > 0f)
             {
                 float pulse = 1f + Mathf.Sin(Time.unscaledTime * 38f) * 0.08f;
@@ -337,8 +611,12 @@ namespace ZenlessRunner
                 return;
             }
 
-            obs.Shatter(new Vector3(Random.Range(-3f, 3f), 5f, 10f));
+            obs.Shatter(new Vector3(UnityEngine.Random.Range(-3f, 3f), 5f, 10f));
             GrantInvulnerability(1.1f);
+            if (IsUsingRiggedAnimator && riggedAnimator != null)
+            {
+                riggedAnimator.SetTrigger(AnimHit);
+            }
             cameraController?.TriggerDamageFeedback();
             vfxController?.PlayDamageBurst(transform.position);
             audioController?.PlayDamage();
